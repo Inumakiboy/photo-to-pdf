@@ -5,21 +5,25 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Photo to clean PDF</title>
 <style>
-:root{color-scheme:light dark;--bg:#e8edf2;--card:#fff;--ink:#17263a;--line:#9aabbf;--blue:#1f4fd1}
-@media(prefers-color-scheme:dark){:root{--bg:#121a26;--card:#1c2737;--ink:#e6edf5;--line:#54677f;--blue:#4d78e6}}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-main{max-width:720px;margin:auto;padding:24px 16px}
-h1{font:700 2rem/1.15 Georgia,serif;margin:0 0 8px}
-.drop{display:block;border:2px dashed var(--line);background:var(--card);padding:32px 16px;text-align:center;cursor:pointer;margin:20px 0}
-.drop input{display:block;margin:12px auto 0;max-width:100%}
-select,button{font:inherit;padding:8px 12px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:4px}
-#make{background:var(--blue);color:#fff;border:0}
-button:disabled{opacity:.5}
-#pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;margin:20px 0}
-figure{margin:0}
-canvas{width:100%;background:#fff;border:1px solid var(--line)}
-.edit canvas{touch-action:none;margin-bottom:8px}
-figure button{padding:4px 9px;margin:4px 4px 0 0}
+:root{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#14213a;--line:#d3dae6;--blue:#1f4fd1}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1624;--card:#1a2436;--ink:#e8eef8;--line:#33425c;--blue:#4d7cf0}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:960px;margin:auto;padding:20px 14px 90px}
+h1{font-size:1.6rem;line-height:1.2;margin:0}
+.bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px;padding:10px 0;background:var(--bg)}
+button,select{font:inherit;padding:8px 14px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;cursor:pointer;transition:transform 80ms,border-color 80ms}
+button:hover:enabled{border-color:var(--blue)}
+button:active:enabled{transform:scale(.95)}
+button:disabled{opacity:.4;cursor:default}
+#make{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600;margin-left:auto}
+.drop{display:block;border:2px dashed var(--line);border-radius:12px;background:var(--card);padding:24px 14px;text-align:center;cursor:pointer}
+.drop input{display:block;margin:10px auto 0;max-width:100%}
+.drop.over{border-color:var(--blue)}
+figure{margin:14px 0;padding:12px;background:var(--card);border-radius:12px}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:start}
+.zoom{overflow:hidden;border:1px solid var(--line);border-radius:6px}
+.zoom canvas{display:block;width:100%;transform-origin:0 0}
+figure button{margin:10px 6px 0 0}
 </style>
 </head>
 <body>
@@ -28,15 +32,17 @@ figure button{padding:4px 9px;margin:4px 4px 0 0}
 <p>Your photos stay on your device. Nothing is uploaded.</p>
 <label class="drop" id="drop">Choose photos or drop them here
 <input type="file" id="file" accept="image/*" multiple></label>
-<label>Look
-<select id="mode">
-<option value="color">Clean colour (keeps stamps and signatures)</option>
-<option value="gray">Clean grey</option>
-<option value="original">Original photo</option>
-</select></label>
-<div id="pages"></div>
+<div class="bar">
+<button id="undo">Undo</button><button id="redo">Redo</button>
+<select id="mode" aria-label="Look">
+<option value="color">Clean colour</option><option value="gray">Clean grey</option><option value="original">Original colours</option>
+</select>
+<button id="wipe">Delete all</button>
 <button id="make" disabled>Download PDF</button>
+</div>
 <p id="status" role="status"></p>
+<p>Scroll or pinch on an image to zoom, drag to move around, double-click to reset.</p>
+<div id="pages"></div>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
@@ -133,35 +139,69 @@ function find(src){
   s.getContext('2d').drawImage(src,0,0,s.width,s.height);
   return detect(pixels(s),s.width,s.height);
 }
-// The original photo with four draggable corner dots.
-function editor(pg,done){
-  const box=document.createElement('div'),v=canvas(pg.src.width,pg.src.height),x=v.getContext('2d');
-  box.className='edit';box.append(v);
-  const draw=()=>{x.drawImage(pg.src,0,0);x.strokeStyle=x.fillStyle='#1f4fd1';x.lineWidth=v.width/150;
+let past=[[]],at=0,armed;
+const snap=()=>pages.map(p=>({src:p.src,c:p.c.map(q=>[...q]),key:p.key,out:p.out}));
+function buttons(){
+  $('undo').disabled=!at;$('redo').disabled=at>=past.length-1;
+  $('make').disabled=!pages.length;$('wipe').disabled=!pages.length&&past.length<2;
+}
+function commit(){past=past.slice(0,at+1);past.push(snap());if(past.length>40)past.shift();at=past.length-1;render()}
+function go(step){const n=at+step;if(n<0||n>=past.length)return;at=n;pages=past[at];pages=snap();render()}
+
+// Wheel or pinch zooms, dragging pans. `grab` may claim a drag first (corner dots).
+function zoomable(v,grab){
+  const box=document.createElement('div');box.className='zoom';box.append(v);
+  let s=1,x=0,y=0,drag=null;const down=new Map();
+  const apply=()=>{const w=box.clientWidth,h=box.clientHeight;
+    x=Math.min(0,Math.max(w*(1-s),x));y=Math.min(0,Math.max(h*(1-s),y));
+    v.style.transform=`translate(${x}px,${y}px) scale(${s})`;
+    box.style.touchAction=grab||s>1?'none':'pan-y'};
+  const zoom=(f,cx,cy)=>{const r=box.getBoundingClientRect(),n=Math.min(8,Math.max(1,s*f)),px=cx-r.left,py=cy-r.top;
+    x=px-(px-x)*n/s;y=py-(py-y)*n/s;s=n;apply()};
+  box.style.touchAction=grab?'none':'pan-y';
+  box.onwheel=e=>{if(s===1&&e.deltaY>0)return;e.preventDefault();zoom(Math.exp(-e.deltaY*.002),e.clientX,e.clientY)};
+  box.ondblclick=()=>{s=1;x=y=0;apply()};
+  box.onpointerdown=e=>{box.setPointerCapture(e.pointerId);down.set(e.pointerId,e);drag=down.size===1&&grab?grab(e):null};
+  box.onpointermove=e=>{const old=down.get(e.pointerId);if(!old)return;
+    const other=[...down.values()].find(o=>o.pointerId!==e.pointerId);down.set(e.pointerId,e);
+    if(other){const d=q=>Math.hypot(q.clientX-other.clientX,q.clientY-other.clientY);
+      zoom(d(e)/(d(old)||1),(e.clientX+other.clientX)/2,(e.clientY+other.clientY)/2)}
+    else if(drag)drag.move(e);
+    else{x+=e.clientX-old.clientX;y+=e.clientY-old.clientY;apply()}};
+  box.onpointerup=box.onpointercancel=e=>{down.delete(e.pointerId);const d=drag;drag=null;if(d)d.end()};
+  return box;
+}
+function editor(pg){
+  const v=canvas(pg.src.width,pg.src.height),x=v.getContext('2d');
+  const draw=()=>{x.drawImage(pg.src,0,0);x.strokeStyle=x.fillStyle='#1f4fd1';x.lineWidth=v.width/200;
     x.beginPath();pg.c.forEach(([a,b])=>x.lineTo(a*v.width,b*v.height));x.closePath();x.stroke();
-    pg.c.forEach(([a,b])=>{x.beginPath();x.arc(a*v.width,b*v.height,v.width/30,0,7);x.fill()})};
-  let k=-1;
-  const at=e=>{const r=v.getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height].map(n=>Math.min(1,Math.max(0,n)))};
-  v.onpointerdown=e=>{const q=at(e),d=pg.c.map(c=>Math.hypot(c[0]-q[0],(c[1]-q[1])*v.height/v.width));k=d.indexOf(Math.min(...d));v.setPointerCapture(e.pointerId)};
-  v.onpointermove=e=>{if(k>=0){pg.c[k]=at(e);draw()}};
-  v.onpointerup=v.onpointercancel=()=>{k=-1;done()};
-  draw();return box;
+    pg.c.forEach(([a,b])=>{x.beginPath();x.arc(a*v.width,b*v.height,v.width/40,0,7);x.fill()})};
+  draw();
+  return zoomable(v,e=>{
+    const r=v.getBoundingClientRect(),to=e=>[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height].map(n=>Math.min(1,Math.max(0,n)));
+    const d=pg.c.map(([a,b])=>Math.hypot(r.left+a*r.width-e.clientX,r.top+b*r.height-e.clientY)),k=d.indexOf(Math.min(...d));
+    if(d[k]>32)return null;
+    let moved=false;
+    return{move:e=>{pg.c[k]=to(e);moved=true;draw()},end:()=>{if(moved)commit()}};
+  });
 }
 function render(){
   $('pages').innerHTML='';
   pages.forEach((pg,n)=>{
-    const f=document.createElement('figure');
-    let out=scan(pg);out.className='out';
-    f.append(editor(pg,()=>{const next=scan(pg);next.className='out';out.replaceWith(next);out=next}),out);
-    const add=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=()=>{fn();render()};f.append(b)};
+    const f=document.createElement('figure'),pair=document.createElement('div');pair.className='pair';
+    const key=$('mode').value+pg.c;
+    if(pg.key!==key){pg.out=scan(pg);pg.out.className='out';pg.key=key}
+    pg.out.style.transform='';
+    pair.append(editor(pg),zoomable(pg.out));f.append(pair);
+    const add=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=()=>{fn();commit()};f.append(b)};
     add('Rotate',()=>{const s=pg.src,c=canvas(s.height,s.width),x=c.getContext('2d');
       x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(s,0,0);
-      const r=pg.c.map(([a,b])=>[1-b,a]);pg.src=c;pg.c=[r[3],r[0],r[1],r[2]]});
+      const r=pg.c.map(([a,b])=>[1-b,a]);pg.src=c;pg.c=[r[3],r[0],r[1],r[2]];pg.key=''});
     add('Move up',()=>{if(n)[pages[n-1],pages[n]]=[pages[n],pages[n-1]]});
     add('Remove',()=>pages.splice(n,1));
     $('pages').append(f);
   });
-  $('make').disabled=!pages.length;
+  buttons();
 }
 async function load(files){
   $('status').textContent='Scanning your pages…';
@@ -177,12 +217,22 @@ async function load(files){
     }catch{failed++}
     URL.revokeObjectURL(url);
   }
-  render();
+  commit();
   $('status').textContent=failed?failed+' file(s) could not be opened. Use JPG or PNG.':'Check each crop. Drag the blue dots if a corner is off.';
 }
 
 $('file').onchange=e=>{load([...e.target.files]);e.target.value=''};
 $('mode').onchange=render;
+$('undo').onclick=()=>go(-1);
+$('redo').onclick=()=>go(1);
+document.onkeydown=e=>{if(!(e.ctrlKey||e.metaKey))return;const k=e.key.toLowerCase();
+  if(k==='z'){e.preventDefault();go(e.shiftKey?1:-1)}else if(k==='y'){e.preventDefault();go(1)}};
+// Two taps, so one slip cannot erase everything.
+$('wipe').onclick=()=>{const b=$('wipe');
+  if(!armed){b.textContent='Tap again to delete';armed=setTimeout(()=>{armed=0;b.textContent='Delete all'},3000);return}
+  clearTimeout(armed);armed=0;b.textContent='Delete all';
+  pages=[];past=[[]];at=0;$('file').value='';render();$('status').textContent='All pages and undo history deleted.'};
+buttons();
 $('drop').ondragover=e=>e.preventDefault();
 $('drop').ondrop=e=>{e.preventDefault();load([...e.dataTransfer.files])};
 
