@@ -4,33 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Photo to clean PDF</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#14213a;--line:#d3dae6;--blue:#1f4fd1}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1624;--card:#1a2436;--ink:#e8eef8;--line:#33425c;--blue:#4d7cf0}}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
-main{max-width:960px;margin:auto;padding:20px 14px 90px}
-h1{font-size:1.6rem;line-height:1.2;margin:0}
-.bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px;padding:10px 0;background:var(--bg)}
-button,select{font:inherit;padding:8px 14px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;cursor:pointer;transition:transform 80ms,border-color 80ms}
-button:hover:enabled{border-color:var(--blue)}
-button:active:enabled{transform:scale(.95)}
-button:disabled{opacity:.4;cursor:default}
-#make{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600;margin-left:auto}
-.drop{display:block;border:2px dashed var(--line);border-radius:12px;background:var(--card);padding:24px 14px;text-align:center;cursor:pointer}
-.drop input{display:block;margin:10px auto 0;max-width:100%}
-.drop.over{border-color:var(--blue)}
-figure{margin:14px 0;padding:12px;background:var(--card);border-radius:12px}
-.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:start}
-.zoom{overflow:hidden;border:1px solid var(--line);border-radius:6px}
+:root{color-scheme:light dark;--a:#5b5bf0;--b:#c24bd6;--ink:#1d1b3a;--mute:#66638a;--glass:#ffffffa8;--edge:#ffffff;--g1:#dfe4ff;--g2:#fbe3f4;--g3:#dff6f4}
+@media(prefers-color-scheme:dark){:root{--ink:#eeecff;--mute:#a7a3cc;--glass:#ffffff0f;--edge:#ffffff1f;--g1:#1b1b45;--g2:#2c1436;--g3:#0c2630}}
+body{margin:0;min-height:100vh;color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;background:linear-gradient(135deg,var(--g1),var(--g2) 50%,var(--g3)) fixed}
+main{max-width:920px;margin:auto;padding:44px 16px 80px}
+header{text-align:center;margin-bottom:28px}
+h1{font-size:clamp(2.2rem,8vw,3.6rem);line-height:1.05;letter-spacing:-.03em;margin:0 0 10px;background:linear-gradient(90deg,var(--a),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent}
+p{color:var(--mute);margin:8px 0;text-align:center}
+.drop,.bar,figure{background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(14px);box-shadow:0 10px 30px #3b2a8014}
+.drop{display:block;padding:44px 16px;border-radius:28px;text-align:center;cursor:pointer;transition:transform .14s,box-shadow .14s}
+.drop:hover,.drop.over{transform:translateY(-3px);box-shadow:0 16px 40px #6b46d04d}
+.drop b{display:block;font-size:1.3rem;font-weight:600}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.drop:focus-within{outline:2px solid var(--a)}
+.bar{position:sticky;top:8px;z-index:2;display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:8px;margin:18px 0;border-radius:22px}
+button,select{font:inherit;color:inherit;background:transparent;border:0;border-radius:99px;padding:8px 15px;cursor:pointer;transition:transform .1s,background .1s}
+option{color:#1d1b3a;background:#fff}
+button:hover:enabled,select:hover{background:#8b6cf02b}
+button:active:enabled{transform:scale(.92)}
+button:disabled{opacity:.35;cursor:default}
+#make{background:linear-gradient(90deg,var(--a),var(--b));color:#fff;font-weight:600}
+#make:hover:enabled{background:linear-gradient(90deg,var(--b),var(--a))}
+figure{margin:18px 0;padding:14px;border-radius:24px;animation:pop .22s ease-out}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;align-items:start}
+.zoom{overflow:hidden;border-radius:14px}
 .zoom canvas{display:block;width:100%;transform-origin:0 0}
-figure button{margin:10px 6px 0 0}
+figure button{margin:10px 4px 0 0;border:1px solid var(--edge);background:var(--glass)}
+@keyframes pop{from{opacity:0;transform:scale(.97)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <main>
-<h1>Turn document photos into a clean PDF</h1>
-<p>Your photos stay on your device. Nothing is uploaded.</p>
-<label class="drop" id="drop">Choose photos or drop them here
+<header><h1>Snap it. Clean it.</h1>
+<p>Turn document photos into a neat PDF, right on your device.</p></header>
+<label class="drop" id="drop"><b>Add your photos</b>Tap to choose, or drop them here
 <input type="file" id="file" accept="image/*" multiple></label>
 <div class="bar">
 <button id="undo">Undo</button><button id="redo">Redo</button>
@@ -188,7 +199,7 @@ function editor(pg){
 function render(){
   $('pages').innerHTML='';
   pages.forEach((pg,n)=>{
-    const f=document.createElement('figure'),pair=document.createElement('div');pair.className='pair';
+    const f=document.createElement('figure'),pair=document.createElement('div');pair.className='pair';if(pg.key)f.style.animation='none';if(pg.key)f.style.animation='none';
     const key=$('mode').value+pg.c;
     if(pg.key!==key){pg.out=scan(pg);pg.out.className='out';pg.key=key}
     pg.out.style.transform='';
@@ -233,8 +244,9 @@ $('wipe').onclick=()=>{const b=$('wipe');
   clearTimeout(armed);armed=0;b.textContent='Delete all';
   pages=[];past=[[]];at=0;$('file').value='';render();$('status').textContent='All pages and undo history deleted.'};
 buttons();
-$('drop').ondragover=e=>e.preventDefault();
-$('drop').ondrop=e=>{e.preventDefault();load([...e.dataTransfer.files])};
+$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over')};
+$('drop').ondragleave=()=>$('drop').classList.remove('over');
+$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');$('drop').classList.remove('over');load([...e.dataTransfer.files])};
 
 $('make').onclick=()=>{
   if(!window.jspdf){$('status').textContent='PDF tool did not load. Check your connection and reload.';return}
