@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo to clean PDF</title>
+<style>
+:root{color-scheme:light dark;--bg:#e8edf2;--card:#fff;--ink:#17263a;--line:#9aabbf;--blue:#1f4fd1}
+@media(prefers-color-scheme:dark){:root{--bg:#121a26;--card:#1c2737;--ink:#e6edf5;--line:#54677f;--blue:#4d78e6}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:24px 16px}
+h1{font:700 2rem/1.15 Georgia,serif;margin:0 0 8px}
+.drop{display:block;border:2px dashed var(--line);background:var(--card);padding:32px 16px;text-align:center;cursor:pointer;margin:20px 0}
+.drop input{display:block;margin:12px auto 0;max-width:100%}
+select,button{font:inherit;padding:8px 12px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+#make{background:var(--blue);color:#fff;border:0}
+button:disabled{opacity:.5}
+#pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px;margin:20px 0}
+figure{margin:0}
+canvas{width:100%;background:#fff;border:1px solid var(--line)}
+figure button{padding:2px 9px;margin-right:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>Turn document photos into a clean PDF</h1>
+<p>Your photos stay on your device. Nothing is uploaded.</p>
+<label class="drop" id="drop">Choose photos or drop them here
+<input type="file" id="file" accept="image/*" multiple></label>
+<label>Look
+<select id="mode">
+<option value="color">Clean colour (keeps stamps and signatures)</option>
+<option value="gray">Clean grey</option>
+<option value="original">Original photo</option>
+</select></label>
+<div id="pages"></div>
+<button id="make" disabled>Download PDF</button>
+<p id="status" role="status"></p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let pages=[];
+
+function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+
+// Estimates the paper brightness and divides it out, which removes shadows.
+function clean(src,mode){
+  const w=src.width,h=src.height,out=canvas(w,h),x=out.getContext('2d');
+  x.drawImage(src,0,0);
+  if(mode==='original')return out;
+  const sw=Math.max(1,Math.round(w/8)),sh=Math.max(1,Math.round(h/8));
+  const small=canvas(sw,sh),s=small.getContext('2d');
+  s.drawImage(src,0,0,sw,sh);
+  const d=s.getImageData(0,0,sw,sh),a=d.data;
+  for(let pass=0;pass<2;pass++){          // brightest neighbour, rows then columns
+    const copy=a.slice();
+    for(let y=0;y<sh;y++)for(let i=0;i<sw;i++)for(let k=0;k<3;k++){
+      let m=0;
+      for(let o=-4;o<=4;o++){
+        const px=pass?i:Math.min(sw-1,Math.max(0,i+o));
+        const py=pass?Math.min(sh-1,Math.max(0,y+o)):y;
+        m=Math.max(m,copy[(py*sw+px)*4+k]);
+      }
+      a[(y*sw+i)*4+k]=m;
+    }
+  }
+  s.putImageData(d,0,0);
+  const bg=canvas(w,h),b=bg.getContext('2d');
+  b.drawImage(small,0,0,w,h);
+  const paper=b.getImageData(0,0,w,h).data,img=x.getImageData(0,0,w,h),p=img.data;
+  const level=v=>(v-60)*255/170;          // darken ink, whiten paper
+  for(let i=0;i<p.length;i+=4){
+    let r=p[i]*255/(paper[i]||1),g=p[i+1]*255/(paper[i+1]||1),bl=p[i+2]*255/(paper[i+2]||1);
+    if(mode==='gray')r=g=bl=.3*r+.59*g+.11*bl;
+    p[i]=level(r);p[i+1]=level(g);p[i+2]=level(bl);
+  }
+  x.putImageData(img,0,0);
+  return out;
+}
+
+function render(){
+  $('pages').innerHTML='';
+  pages.forEach((src,n)=>{
+    const f=document.createElement('figure');
+    f.append(clean(src,$('mode').value));
+    const add=(text,label,fn)=>{
+      const b=document.createElement('button');
+      b.textContent=text;b.title=label;b.setAttribute('aria-label',label);
+      b.onclick=()=>{fn();render()};f.append(b);
+    };
+    add('↻','Rotate',()=>{
+      const c=canvas(src.height,src.width),x=c.getContext('2d');
+      x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(src,0,0);pages[n]=c;
+    });
+    add('←','Move earlier',()=>{if(n)[pages[n-1],pages[n]]=[pages[n],pages[n-1]]});
+    add('✕','Remove',()=>pages.splice(n,1));
+    $('pages').append(f);
+  });
+  $('make').disabled=!pages.length;
+}
+
+async function load(files){
+  $('status').textContent='Cleaning your pages…';
+  let failed=0;
+  for(const file of files){
+    const url=URL.createObjectURL(file),img=new Image();
+    img.src=url;
+    try{
+      await img.decode();
+      const k=Math.min(1,2000/Math.max(img.width,img.height));
+      const c=canvas(Math.round(img.width*k),Math.round(img.height*k));
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      pages.push(c);
+    }catch{failed++}
+    URL.revokeObjectURL(url);
+  }
+  render();
+  $('status').textContent=failed?failed+' file(s) could not be opened. Use JPG or PNG.':'';
+}
+
+$('file').onchange=e=>{load([...e.target.files]);e.target.value=''};
+$('mode').onchange=render;
+$('drop').ondragover=e=>e.preventDefault();
+$('drop').ondrop=e=>{e.preventDefault();load([...e.dataTransfer.files])};
+
+$('make').onclick=()=>{
+  if(!window.jspdf){$('status').textContent='PDF tool did not load. Check your connection and reload.';return}
+  let pdf;
+  [...$('pages').querySelectorAll('canvas')].forEach((c,n)=>{
+    const o=c.width>c.height?'l':'p';
+    if(n)pdf.addPage('a4',o);else pdf=new jspdf.jsPDF({format:'a4',orientation:o});
+    const W=pdf.internal.pageSize.getWidth(),H=pdf.internal.pageSize.getHeight();
+    const k=Math.min(W/c.width,H/c.height),w=c.width*k,h=c.height*k;
+    pdf.addImage(c.toDataURL('image/jpeg',.85),'JPEG',(W-w)/2,(H-h)/2,w,h);
+  });
+  pdf.save('document.pdf');
+};
+</script>
+</body>
+</html>
