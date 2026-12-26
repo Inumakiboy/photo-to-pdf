@@ -15,10 +15,11 @@ h1{font:700 2rem/1.15 Georgia,serif;margin:0 0 8px}
 select,button{font:inherit;padding:8px 12px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:4px}
 #make{background:var(--blue);color:#fff;border:0}
 button:disabled{opacity:.5}
-#pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px;margin:20px 0}
+#pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;margin:20px 0}
 figure{margin:0}
 canvas{width:100%;background:#fff;border:1px solid var(--line)}
-figure button{padding:2px 9px;margin-right:4px}
+.edit canvas{touch-action:none;margin-bottom:8px}
+figure button{padding:4px 9px;margin:4px 4px 0 0}
 </style>
 </head>
 <body>
@@ -42,81 +43,142 @@ figure button{padding:2px 9px;margin-right:4px}
 const $=id=>document.getElementById(id);
 let pages=[];
 
-function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
-
-// Estimates the paper brightness and divides it out, which removes shadows.
-function clean(src,mode){
-  const w=src.width,h=src.height,out=canvas(w,h),x=out.getContext('2d');
-  x.drawImage(src,0,0);
-  if(mode==='original')return out;
-  const sw=Math.max(1,Math.round(w/8)),sh=Math.max(1,Math.round(h/8));
-  const small=canvas(sw,sh),s=small.getContext('2d');
-  s.drawImage(src,0,0,sw,sh);
-  const d=s.getImageData(0,0,sw,sh),a=d.data;
-  for(let pass=0;pass<2;pass++){          // brightest neighbour, rows then columns
-    const copy=a.slice();
-    for(let y=0;y<sh;y++)for(let i=0;i<sw;i++)for(let k=0;k<3;k++){
-      let m=0;
-      for(let o=-4;o<=4;o++){
-        const px=pass?i:Math.min(sw-1,Math.max(0,i+o));
-        const py=pass?Math.min(sh-1,Math.max(0,y+o)):y;
-        m=Math.max(m,copy[(py*sw+px)*4+k]);
-      }
-      a[(y*sw+i)*4+k]=m;
-    }
-  }
-  s.putImageData(d,0,0);
-  const bg=canvas(w,h),b=bg.getContext('2d');
-  b.drawImage(small,0,0,w,h);
-  const paper=b.getImageData(0,0,w,h).data,img=x.getImageData(0,0,w,h),p=img.data;
-  const level=v=>(v-60)*255/170;          // darken ink, whiten paper
-  for(let i=0;i<p.length;i+=4){
-    let r=p[i]*255/(paper[i]||1),g=p[i+1]*255/(paper[i+1]||1),bl=p[i+2]*255/(paper[i+2]||1);
-    if(mode==='gray')r=g=bl=.3*r+.59*g+.11*bl;
-    p[i]=level(r);p[i+1]=level(g);p[i+2]=level(bl);
-  }
-  x.putImageData(img,0,0);
-  return out;
+// Finds the paper: large bright, low-colour areas. Returns corners TL,TR,BR,BL as fractions.
+function detect(a,w,h){
+  const n=w*h,lum=new Float32Array(n),hist=Array(256).fill(0);
+  for(let i=0;i<n;i++){lum[i]=.3*a[i*4]+.59*a[i*4+1]+.11*a[i*4+2];hist[lum[i]|0]++}
+  let sum=0;hist.forEach((c,v)=>sum+=c*v);
+  let wb=0,sb=0,best=0,t=128;
+  for(let v=0;v<256;v++){wb+=hist[v];sb+=v*hist[v];if(!wb||wb===n)continue;
+    const s=wb*(n-wb)*(sb/wb-(sum-sb)/(n-wb))**2;if(s>best){best=s;t=v}}
+  // raise the cut-off towards the brightness of the paper in the middle of the photo
+  const mid=[];
+  for(let y=h*.3|0;y<h*.7;y++)for(let x=w*.3|0;x<w*.7;x++)mid.push(lum[y*w+x]);
+  mid.sort((p,q)=>p-q);
+  t=Math.max(t,mid[mid.length*.75|0]*.83);
+  const m=new Uint8Array(n);
+  for(let i=0;i<n;i++){const r=a[i*4],g=a[i*4+1],b=a[i*4+2],mx=Math.max(r,g,b);
+    m[i]=lum[i]>t&&(mx-Math.min(r,g,b))<mx*.22?1:0}
+  const parts=[];
+  for(let i=0;i<n;i++){if(m[i]!==1)continue;
+    const q=[i];m[i]=2;let x0=w,x1=0,y0=h,y1=0;
+    for(let j=0;j<q.length;j++){const p=q[j],x=p%w,y=p/w|0;
+      x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+      for(const k of [x>0?p-1:-1,x<w-1?p+1:-1,p-w,p+w])if(k>=0&&k<n&&m[k]===1){m[k]=2;q.push(k)}}
+    parts.push({q,x0,x1,y0,y1})}
+  const inset=[[.1,.1],[.9,.1],[.9,.9],[.1,.9]];
+  if(!parts.length)return inset;
+  parts.sort((p,q)=>q.q.length-p.q.length);
+  const main=parts[0],px=[...main.q];
+  let {y0,y1}=main;
+  // join pieces split off by a coloured band
+  for(const p of parts.slice(1)){
+    const over=Math.min(p.x1,main.x1)-Math.max(p.x0,main.x0);
+    const gap=Math.max(p.y0-y1,y0-p.y1);
+    if(p.q.length>main.q.length*.1&&over>.7*(p.x1-p.x0)&&gap<h*.12){
+      for(const i of p.q)px.push(i);y0=Math.min(y0,p.y0);y1=Math.max(y1,p.y1)}}
+  if(px.length<n*.08)return inset;
+  const c=[null,null,null,null],s=[1e9,-1e9,-1e9,1e9];
+  for(const i of px){const x=i%w,y=i/w|0;
+    [x+y,x-y,x+y,x-y].forEach((v,k)=>{if(k===0||k===3?v<s[k]:v>s[k]){s[k]=v;c[k]=[x/w,y/h]}})}
+  return c;
+}
+// Perspective-corrects the four-cornered area into a flat rectangle.
+function warp(a,w,h,c){
+  const p=c.map(([x,y])=>[x*w,y*h]),d=(i,j)=>Math.hypot(p[i][0]-p[j][0],p[i][1]-p[j][1]);
+  const W=Math.max(1,Math.round(Math.max(d(0,1),d(3,2)))),H=Math.max(1,Math.round(Math.max(d(0,3),d(1,2))));
+  const M=[];
+  [[0,0],[W,0],[W,H],[0,H]].forEach(([u,v],i)=>{const[x,y]=p[i];
+    M.push([u,v,1,0,0,0,-u*x,-v*x,x],[0,0,0,u,v,1,-u*y,-v*y,y])});
+  for(let i=0;i<8;i++){let r=i;for(let k=i+1;k<8;k++)if(Math.abs(M[k][i])>Math.abs(M[r][i]))r=k;
+    [M[i],M[r]]=[M[r],M[i]];
+    for(let k=0;k<8;k++)if(k!==i){const f=M[k][i]/(M[i][i]||1e-9);for(let j=i;j<9;j++)M[k][j]-=f*M[i][j]}}
+  const q=M.map((r,i)=>r[8]/(r[i]||1e-9)),o=new Uint8ClampedArray(W*H*4);
+  for(let v=0;v<H;v++)for(let u=0;u<W;u++){
+    const z=q[6]*u+q[7]*v+1;
+    const x=Math.min(w-1.001,Math.max(0,(q[0]*u+q[1]*v+q[2])/z)),y=Math.min(h-1.001,Math.max(0,(q[3]*u+q[4]*v+q[5])/z));
+    const X=x|0,Y=y|0,fx=x-X,fy=y-Y,i=(Y*w+X)*4,j=(v*W+u)*4;
+    for(let k=0;k<3;k++)o[j+k]=(a[i+k]*(1-fx)+a[i+4+k]*fx)*(1-fy)+(a[i+w*4+k]*(1-fx)+a[i+w*4+4+k]*fx)*fy;
+    o[j+3]=255}
+  return{data:o,w:W,h:H};
+}
+// Whitens paper by fitting the lighting as a smooth slope, so solid colours survive.
+function clean(a,w,h,gray){
+  const pts=[];
+  for(let y=0;y<h;y+=4)for(let x=0;x<w;x+=4){const i=(y*w+x)*4,r=a[i],g=a[i+1],b=a[i+2],mx=Math.max(r,g,b);
+    if(mx-Math.min(r,g,b)<mx*.22)pts.push([1,x/w,y/h,r,g,b,mx])}
+  const med=pts.map(p=>p[6]).sort((a,b)=>a-b)[pts.length>>1]||200;
+  const P=pts.filter(p=>p[6]>med*.8);
+  const fit=[3,4,5].map(ch=>{
+    const M=[0,1,2].map(i=>[0,1,2,3].map(j=>P.reduce((s,p)=>s+p[i]*(j<3?p[j]:p[ch]),0)));
+    for(let i=0;i<3;i++)for(let k=0;k<3;k++)if(k!==i){const f=M[k][i]/(M[i][i]||1e-9);for(let j=i;j<4;j++)M[k][j]-=f*M[i][j]}
+    return P.length>9?M.map((r,i)=>r[3]/(r[i]||1e-9)):[220,0,0]});
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;
+    const v=fit.map((f,k)=>a[i+k]*255/Math.max(60,f[0]+f[1]*x/w+f[2]*y/h));
+    if(gray)v.fill(.3*v[0]+.59*v[1]+.11*v[2]);
+    for(let k=0;k<3;k++)a[i+k]=(v[k]-25)*255/225}
 }
 
+function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+const pixels=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+
+function scan(pg){
+  const s=pg.src,r=warp(pixels(s),s.width,s.height,pg.c),mode=$('mode').value;
+  if(mode!=='original')clean(r.data,r.w,r.h,mode==='gray');
+  const out=canvas(r.w,r.h);out.getContext('2d').putImageData(new ImageData(r.data,r.w,r.h),0,0);
+  return out;
+}
+function find(src){
+  const s=canvas(240,Math.round(240*src.height/src.width));
+  s.getContext('2d').drawImage(src,0,0,s.width,s.height);
+  return detect(pixels(s),s.width,s.height);
+}
+// The original photo with four draggable corner dots.
+function editor(pg,done){
+  const box=document.createElement('div'),v=canvas(pg.src.width,pg.src.height),x=v.getContext('2d');
+  box.className='edit';box.append(v);
+  const draw=()=>{x.drawImage(pg.src,0,0);x.strokeStyle=x.fillStyle='#1f4fd1';x.lineWidth=v.width/150;
+    x.beginPath();pg.c.forEach(([a,b])=>x.lineTo(a*v.width,b*v.height));x.closePath();x.stroke();
+    pg.c.forEach(([a,b])=>{x.beginPath();x.arc(a*v.width,b*v.height,v.width/30,0,7);x.fill()})};
+  let k=-1;
+  const at=e=>{const r=v.getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height].map(n=>Math.min(1,Math.max(0,n)))};
+  v.onpointerdown=e=>{const q=at(e),d=pg.c.map(c=>Math.hypot(c[0]-q[0],(c[1]-q[1])*v.height/v.width));k=d.indexOf(Math.min(...d));v.setPointerCapture(e.pointerId)};
+  v.onpointermove=e=>{if(k>=0){pg.c[k]=at(e);draw()}};
+  v.onpointerup=v.onpointercancel=()=>{k=-1;done()};
+  draw();return box;
+}
 function render(){
   $('pages').innerHTML='';
-  pages.forEach((src,n)=>{
+  pages.forEach((pg,n)=>{
     const f=document.createElement('figure');
-    f.append(clean(src,$('mode').value));
-    const add=(text,label,fn)=>{
-      const b=document.createElement('button');
-      b.textContent=text;b.title=label;b.setAttribute('aria-label',label);
-      b.onclick=()=>{fn();render()};f.append(b);
-    };
-    add('↻','Rotate',()=>{
-      const c=canvas(src.height,src.width),x=c.getContext('2d');
-      x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(src,0,0);pages[n]=c;
-    });
-    add('←','Move earlier',()=>{if(n)[pages[n-1],pages[n]]=[pages[n],pages[n-1]]});
-    add('✕','Remove',()=>pages.splice(n,1));
+    let out=scan(pg);out.className='out';
+    f.append(editor(pg,()=>{const next=scan(pg);next.className='out';out.replaceWith(next);out=next}),out);
+    const add=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=()=>{fn();render()};f.append(b)};
+    add('Rotate',()=>{const s=pg.src,c=canvas(s.height,s.width),x=c.getContext('2d');
+      x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(s,0,0);
+      const r=pg.c.map(([a,b])=>[1-b,a]);pg.src=c;pg.c=[r[3],r[0],r[1],r[2]]});
+    add('Move up',()=>{if(n)[pages[n-1],pages[n]]=[pages[n],pages[n-1]]});
+    add('Remove',()=>pages.splice(n,1));
     $('pages').append(f);
   });
   $('make').disabled=!pages.length;
 }
-
 async function load(files){
-  $('status').textContent='Cleaning your pages…';
+  $('status').textContent='Scanning your pages…';
   let failed=0;
   for(const file of files){
-    const url=URL.createObjectURL(file),img=new Image();
-    img.src=url;
+    const url=URL.createObjectURL(file),img=new Image();img.src=url;
     try{
       await img.decode();
       const k=Math.min(1,2000/Math.max(img.width,img.height));
-      const c=canvas(Math.round(img.width*k),Math.round(img.height*k));
-      c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-      pages.push(c);
+      const src=canvas(Math.round(img.width*k),Math.round(img.height*k));
+      src.getContext('2d').drawImage(img,0,0,src.width,src.height);
+      pages.push({src,c:find(src)});
     }catch{failed++}
     URL.revokeObjectURL(url);
   }
   render();
-  $('status').textContent=failed?failed+' file(s) could not be opened. Use JPG or PNG.':'';
+  $('status').textContent=failed?failed+' file(s) could not be opened. Use JPG or PNG.':'Check each crop. Drag the blue dots if a corner is off.';
 }
 
 $('file').onchange=e=>{load([...e.target.files]);e.target.value=''};
@@ -127,7 +189,7 @@ $('drop').ondrop=e=>{e.preventDefault();load([...e.dataTransfer.files])};
 $('make').onclick=()=>{
   if(!window.jspdf){$('status').textContent='PDF tool did not load. Check your connection and reload.';return}
   let pdf;
-  [...$('pages').querySelectorAll('canvas')].forEach((c,n)=>{
+  [...$('pages').querySelectorAll('canvas.out')].forEach((c,n)=>{
     const o=c.width>c.height?'l':'p';
     if(n)pdf.addPage('a4',o);else pdf=new jspdf.jsPDF({format:'a4',orientation:o});
     const W=pdf.internal.pageSize.getWidth(),H=pdf.internal.pageSize.getHeight();
